@@ -7,16 +7,18 @@ import {
   currentLoad,
   getStatus,
   type Course,
-  type Enrolled,
 } from "@/lib/courses";
-import CourseCard from "@/components/CourseCard";
+import { useEnrollment } from "@/components/EnrollmentContext";
 import ActiveLoad from "@/components/ActiveLoad";
 import Confetti from "@/components/Confetti";
-import { CheckCircle, RotateCcw, X } from "@/components/icons";
+import {
+  CheckCircle,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "@/components/icons";
 
-const STORAGE_KEY = "courseload:enrolled:v2";
-
-type ToastKind = "add" | "drop" | "clear";
+type ToastKind = "add" | "drop" | "clear" | "load";
 
 interface Toast {
   id: number;
@@ -25,57 +27,27 @@ interface Toast {
   title?: string;
 }
 
-function readStored(validCodes: Set<string>): Enrolled | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-
-    const valid: Enrolled = {};
-    for (const [code, units] of Object.entries(parsed)) {
-      if (
-        validCodes.has(code) &&
-        typeof units === "number" &&
-        Number.isFinite(units) &&
-        units > 0
-      ) {
-        valid[code] = units;
-      }
-    }
-    return valid;
-  } catch {
-    return {};
-  }
+interface ToggleDetail {
+  code: string;
+  title: string;
+  units: number;
+  enrolled: boolean;
 }
 
-export default function Planner({ courses }: { courses: Course[] }) {
-  const [enrolled, setEnrolled] = useState<Enrolled>(currentLoad);
+export default function Planner({
+  courses,
+  children,
+}: {
+  courses: Course[];
+  children: React.ReactNode;
+}) {
+  const { enrolled, setEnrollment, clearEnrollment, loadEnrollment } =
+    useEnrollment();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confettiFire, setConfettiFire] = useState(0);
 
   const interacted = useRef(false);
   const previousTotal = useRef(0);
-
-  // Read browser-only storage after hydration, never during render. A saved
-  // plan wins; first-time visitors start from the current study load.
-  useEffect(() => {
-    const validCodes = new Set(courses.map((course) => course.code));
-    const raf = requestAnimationFrame(() => {
-      const stored = readStored(validCodes);
-      if (stored) setEnrolled(stored);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [courses]);
-
-  const commit = useCallback((next: Enrolled) => {
-    setEnrolled(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Storage can be unavailable in private mode; planning still works.
-    }
-  }, []);
 
   const totalUnits = useMemo(
     () => Object.values(enrolled).reduce((sum, units) => sum + units, 0),
@@ -108,39 +80,50 @@ export default function Planner({ courses }: { courses: Course[] }) {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  function toggleCourse(course: Course) {
-    interacted.current = true;
-    const isEnrolled = enrolled[course.code] !== undefined;
-    const next = { ...enrolled };
-
-    if (isEnrolled) {
-      delete next[course.code];
-    } else {
-      next[course.code] = course.units;
+  // Cards own their toggle state; this event keeps the summary and toasts in
+  // sync without lifting every card's Boolean into the page.
+  useEffect(() => {
+    function handleToggle(event: Event) {
+      const { code, title, enrolled: isEnrolled } = (
+        event as CustomEvent<ToggleDetail>
+      ).detail;
+      interacted.current = true;
+      pushToast({
+        kind: isEnrolled ? "add" : "drop",
+        code,
+        title,
+      });
     }
-    commit(next);
 
-    pushToast({
-      kind: isEnrolled ? "drop" : "add",
-      code: course.code,
-      title: course.title,
-    });
-  }
+    window.addEventListener("course-toggle", handleToggle);
+    return () => window.removeEventListener("course-toggle", handleToggle);
+  }, [pushToast]);
 
   function dropCourse(code: string) {
-    interacted.current = true;
     const course = courses.find((item) => item.code === code);
-    const next = { ...enrolled };
-    delete next[code];
-    commit(next);
-
-    pushToast({ kind: "drop", code, title: course?.title });
+    setEnrollment(code, 0, false);
+    window.dispatchEvent(
+      new CustomEvent<ToggleDetail>("course-toggle", {
+        detail: {
+          code,
+          title: course?.title ?? code,
+          units: 0,
+          enrolled: false,
+        },
+      })
+    );
   }
 
   function clearAll() {
     interacted.current = true;
-    commit({});
+    clearEnrollment();
     pushToast({ kind: "clear" });
+  }
+
+  function loadCurrent() {
+    interacted.current = true;
+    loadEnrollment(currentLoad);
+    pushToast({ kind: "load" });
   }
 
   const totalCatalogUnits = courses.reduce(
@@ -154,7 +137,7 @@ export default function Planner({ courses }: { courses: Course[] }) {
         <section aria-label="Available courses" className="min-w-0">
           <div
             style={{ "--delay": "80ms" } as React.CSSProperties}
-            className="animate-fade-up mb-4 flex flex-wrap items-end justify-between gap-2"
+            className="animate-fade-up mb-4 flex flex-wrap items-end justify-between gap-3"
           >
             <div>
               <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-brand">
@@ -164,21 +147,23 @@ export default function Planner({ courses }: { courses: Course[] }) {
                 Your study load
               </h2>
             </div>
-            <p className="text-sm text-muted">
-              {courses.length} subjects · {totalCatalogUnits} listed units
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-muted">
+                {courses.length} subjects · {totalCatalogUnits} listed units
+              </p>
+              <button
+                type="button"
+                onClick={loadCurrent}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-semibold text-muted transition hover:border-[#c9bba3] hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                <RotateCcw className="size-3.5" />
+                Load current load
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {courses.map((course, index) => (
-              <CourseCard
-                key={course.id}
-                course={course}
-                index={index}
-                enrolled={enrolled[course.code] !== undefined}
-                onToggle={toggleCourse}
-              />
-            ))}
+            {children}
           </div>
         </section>
 
@@ -199,6 +184,7 @@ export default function Planner({ courses }: { courses: Course[] }) {
           {toasts.map((toast) => {
             const isAdd = toast.kind === "add";
             const isClear = toast.kind === "clear";
+            const isLoad = toast.kind === "load";
 
             return (
               <div
@@ -212,13 +198,17 @@ export default function Planner({ courses }: { courses: Course[] }) {
                       ? "bg-[#e4eddc] text-[#41603a]"
                       : isClear
                         ? "bg-[#fbf1dc] text-[#8f610f]"
-                        : "bg-paper-deep text-muted"
+                        : isLoad
+                          ? "bg-[#fbe9e1] text-brand"
+                          : "bg-paper-deep text-muted"
                   }`}
                 >
                   {isAdd ? (
                     <CheckCircle className="size-5" />
                   ) : isClear ? (
                     <RotateCcw className="size-4" />
+                  ) : isLoad ? (
+                    <Sparkles className="size-4" />
                   ) : (
                     <X className="size-4" />
                   )}
@@ -229,12 +219,16 @@ export default function Planner({ courses }: { courses: Course[] }) {
                       ? "Course added"
                       : isClear
                         ? "Load cleared"
-                        : "Course dropped"}
+                        : isLoad
+                          ? "Current load loaded"
+                          : "Course dropped"}
                   </p>
                   <p className="truncate text-xs text-muted">
                     {isClear
                       ? "Your active load is empty."
-                      : `${toast.code} · ${toast.title}`}
+                      : isLoad
+                        ? "All seven subjects are enrolled."
+                        : `${toast.code} · ${toast.title}`}
                   </p>
                 </div>
                 <button

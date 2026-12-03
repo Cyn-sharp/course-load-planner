@@ -1,7 +1,8 @@
 "use client";
 
-import type { CSSProperties } from "react";
-import type { Course, CourseAccent, CourseIcon } from "@/lib/courses";
+import { useEffect, useState, type CSSProperties } from "react";
+import type { CourseAccent, CourseIcon } from "@/lib/courses";
+import { useEnrollment } from "@/components/EnrollmentContext";
 import {
   Calculator,
   CalendarDays,
@@ -52,20 +53,51 @@ const iconMap: Record<CourseIcon, typeof Zap> = {
 };
 
 interface CourseCardProps {
-  course: Course;
-  enrolled: boolean;
+  code: string;
+  title: string;
+  units: number;
+  description: string;
+  schedule: string;
+  tags: string[];
+  accent: CourseAccent;
+  icon: CourseIcon;
   index: number;
-  onToggle: (course: Course) => void;
 }
 
 export default function CourseCard({
-  course,
-  enrolled,
+  code,
+  title,
+  units,
+  description,
+  schedule,
+  tags,
+  accent,
+  icon,
   index,
-  onToggle,
 }: CourseCardProps) {
-  const accent = accentStyles[course.accent];
-  const Icon = iconMap[course.icon];
+  const [enrolled, setEnrolled] = useState(false);
+  const { enrolled: enrolledMap, setEnrollment } = useEnrollment();
+
+  // Keep the card's own toggle in sync with bulk actions (reset / load).
+  useEffect(() => {
+    const isEnrolled = enrolledMap[code] !== undefined;
+    const raf = requestAnimationFrame(() => setEnrolled(isEnrolled));
+    return () => cancelAnimationFrame(raf);
+  }, [enrolledMap, code]);
+
+  function handleClick() {
+    const next = !enrolled;
+    setEnrolled(next);
+    setEnrollment(code, units, next);
+    window.dispatchEvent(
+      new CustomEvent("course-toggle", {
+        detail: { code, title, units, enrolled: next },
+      })
+    );
+  }
+
+  const accentStyle = accentStyles[accent];
+  const Icon = iconMap[icon];
 
   return (
     <article
@@ -78,14 +110,14 @@ export default function CourseCard({
     >
       <span
         aria-hidden="true"
-        className={`absolute inset-x-0 top-0 h-1 ${accent.bar} ${
+        className={`absolute inset-x-0 top-0 h-1 ${accentStyle.bar} ${
           enrolled ? "opacity-100" : "opacity-0 transition-opacity duration-300 group-hover:opacity-100"
         }`}
       />
 
       <div className="flex items-start justify-between gap-3">
         <span
-          className={`grid size-11 shrink-0 place-items-center rounded-xl border ${accent.icon}`}
+          className={`grid size-11 shrink-0 place-items-center rounded-xl border ${accentStyle.icon}`}
         >
           <Icon className="size-5" />
         </span>
@@ -97,14 +129,14 @@ export default function CourseCard({
             </span>
           )}
           <span className="rounded-full border border-line bg-paper px-2.5 py-1 font-mono text-[11px] font-medium text-muted">
-            {course.units} {course.units === 1 ? "unit" : "units"}
+            {units} {units === 1 ? "unit" : "units"}
           </span>
         </div>
       </div>
 
       <div className="mt-4 flex items-center gap-2">
         <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
-          {course.code}
+          {code}
         </span>
         <span aria-hidden="true" className="h-px flex-1 bg-line" />
         <span className="font-mono text-[10px] text-[#a89a86]">
@@ -113,19 +145,19 @@ export default function CourseCard({
       </div>
 
       <h2 className="mt-2 font-display text-[1.35rem] font-semibold leading-snug tracking-tight text-ink">
-        {course.title}
+        {title}
       </h2>
       <p className="mt-2 text-sm leading-relaxed text-muted">
-        {course.description}
+        {description}
       </p>
 
       <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#8a7a66]">
         <CalendarDays className="size-3.5 shrink-0" />
-        {course.schedule}
+        {schedule}
       </p>
 
       <div className="mt-4 flex flex-wrap gap-1.5">
-        {course.tags.map((tag) => (
+        {tags.map((tag) => (
           <span
             key={tag}
             className="rounded-md border border-line bg-paper px-2 py-1 text-[11px] font-medium text-muted"
@@ -139,7 +171,7 @@ export default function CourseCard({
         <button
           type="button"
           aria-pressed={enrolled}
-          onClick={() => onToggle(course)}
+          onClick={handleClick}
           className={`inline-flex min-h-11 w-full cursor-pointer select-none items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-paper active:scale-[0.98] ${
             enrolled
               ? "border border-[#9db38d] bg-[#e4eddc] text-[#41603a] hover:border-[#c98a7d] hover:bg-[#f7e3de] hover:text-[#9c3b2a]"
