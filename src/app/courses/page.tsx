@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import Planner from "@/components/Planner";
+import CourseCard from "@/components/CourseCard";
+import { EnrollmentProvider } from "@/components/EnrollmentContext";
 import { courses, MAX_UNITS, MIN_UNITS } from "@/lib/courses";
 import {
   CalendarDays,
@@ -152,7 +154,24 @@ export default function CoursesPage() {
       <SiteHeader />
       <main className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:px-6 lg:px-8">
         <Hero />
-        <Planner courses={courses} />
+        <EnrollmentProvider>
+          <Planner courses={courses}>
+            {courses.map((course, index) => (
+              <CourseCard
+                key={course.id}
+                code={course.code}
+                title={course.title}
+                units={course.units}
+                description={course.description}
+                schedule={course.schedule}
+                tags={course.tags}
+                accent={course.accent}
+                icon={course.icon}
+                index={index}
+              />
+            ))}
+          </Planner>
+        </EnrollmentProvider>
         <SiteFooter />
       </main>
     </div>
